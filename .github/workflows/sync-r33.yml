@@ -1,0 +1,26 @@
+name: sync-demo-r33
+on:
+  push:
+    paths:
+      - '.github/workflows/sync-r33.yml'
+permissions:
+  contents: write
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: fetch-and-check
+        run: |
+          curl -sSL -o 'crabAI-演示版.html' 'https://aka.doubaocdn.com/s/V86xQFwzyV'
+          curl -sSL -o '记忆机制三组对照实验.html' 'https://aka.doubaocdn.com/s/SoONeitOT4'
+          echo "demo=$(wc -c < 'crabAI-演示版.html') report=$(wc -c < '记忆机制三组对照实验.html')"
+          test "$(wc -c < 'crabAI-演示版.html')" -eq 111679
+          test "$(wc -c < '记忆机制三组对照实验.html')" -eq 16146
+      - name: commit
+        run: |
+          git config user.name '1116cpx'
+          git config user.email '18373119801@139.com'
+          git add -A
+          git commit -m 'feat: R3.3 修复判定与提示口径，附修复后复测报告'
+          git push
