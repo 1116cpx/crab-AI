@@ -3,6 +3,7 @@ on:
   push:
     paths:
       - '.github/workflows/sync-r33.yml'
+  workflow_dispatch:
 permissions:
   contents: write
 jobs:
@@ -22,5 +23,5 @@ jobs:
           git config user.name '1116cpx'
           git config user.email '18373119801@139.com'
           git add -A
-          git commit -m 'feat: R3.3 修复判定与提示口径，附修复后复测报告'
+          git commit -m 'feat: R3.3 修复判定与提示口径，附修复后复测报告' || echo 'nothing to commit'
           git push
