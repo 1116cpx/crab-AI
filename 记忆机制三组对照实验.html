@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>crabAI 记忆机制 · 三组对照实验</title>
+<style>
+:root{--bg:#080C11;--panel:#0E161E;--card:#111C26;--line:#1E3346;--ink:#DCE8F2;--muted:#8095A6;--cyan:#3EC7D8;--green:#4BC08A;--red:#E4695E;--amber:#E8A33D}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.75 "Noto Sans SC","PingFang SC","Microsoft YaHei",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+.wrap{max-width:1040px;margin:0 auto;padding:44px 22px 90px}
+.brand{font-size:13px;letter-spacing:.18em;color:var(--muted);text-transform:uppercase}
+h1{font-size:31px;line-height:1.3;margin:10px 0 6px;font-weight:800;letter-spacing:-.01em}
+.sub{color:var(--muted);font-size:13.5px}
+h2{font-size:20px;margin:44px 0 12px;padding-top:18px;border-top:1px solid var(--line);font-weight:700}
+h2 span{color:var(--cyan);font-family:ui-monospace,Menlo,monospace;font-size:13px;margin-right:9px;letter-spacing:.04em}
+h3{font-size:15px;margin:22px 0 8px;color:#BFD3E2}
+p{margin:9px 0}
+.lead{background:linear-gradient(135deg,rgba(62,199,216,.10),rgba(62,199,216,.02));border:1px solid rgba(62,199,216,.3);border-radius:14px;padding:16px 18px;margin:22px 0}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(168px,1fr));gap:12px;margin:20px 0 4px}
+.stat{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 14px 12px}
+.stat b{display:block;font-size:26px;line-height:1.15;color:var(--cyan);font-family:ui-monospace,Menlo,monospace}
+.stat small{display:block;color:var(--muted);font-size:12px;margin-top:5px}
+table{width:100%;border-collapse:collapse;margin:12px 0;font-size:13px}
+th,td{border-bottom:1px solid var(--line);padding:9px 10px;text-align:left;vertical-align:top}
+th{color:var(--muted);font-weight:600;font-size:12px;letter-spacing:.02em}
+td:nth-child(1){width:26px;color:var(--muted)}
+.mono{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}
+.tag{display:inline-block;padding:1px 7px;border-radius:6px;font-size:11.5px;margin-right:5px}
+.t-ok{background:rgba(75,192,138,.14);color:#7BD8AE;border:1px solid rgba(75,192,138,.35)}
+.t-bad{background:rgba(228,105,94,.14);color:#F0908A;border:1px solid rgba(228,105,94,.38)}
+.t-warn{background:rgba(232,163,61,.14);color:#F0BE7A;border:1px solid rgba(232,163,61,.38)}
+.t-n{background:rgba(62,199,216,.12);color:#8FE0EA;border:1px solid rgba(62,199,216,.32)}
+.shots{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin:16px 0 4px}
+.shot{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px}
+.shot img{width:100%;border-radius:8px;display:block}
+.shot figcaption{color:var(--muted);font-size:12px;margin-top:8px;line-height:1.55}
+.note{border-left:3px solid var(--amber);background:rgba(232,163,61,.06);padding:10px 14px;border-radius:0 10px 10px 0;margin:14px 0;font-size:13.5px}
+.bad{border-left:3px solid var(--red);background:rgba(228,105,94,.06);padding:10px 14px;border-radius:0 10px 10px 0;margin:14px 0;font-size:13.5px}
+ul{margin:8px 0 8px 20px;padding:0} li{margin:3px 0}
+.foot{margin-top:52px;padding-top:18px;border-top:1px solid var(--line);color:var(--muted);font-size:12.5px}
+@media(max-width:720px){.stats{grid-template-columns:1fr}.shots{grid-template-columns:1fr}h1{font-size:25px}}
+</style></head>
+<body><div class="wrap">
+
+<div class="brand">crabAI · Memory OS · P0 原型</div>
+<h1>记忆机制三组对照实验</h1>
+<div class="sub">对象：crabAI-演示版.html（R3.2 实验 → R3.3 修复复测）· 数据采集 2026-12-27 · 不联网、不填 Key、纯本地规则引擎 · 无头 Chromium 430×932</div>
+
+<div class="lead">
+<b>一句话结论：</b>这套系统的三道门（推断分栏 / 入库前规则校验 / 召回阈值）在实测中确实起作用，但每道门都有可查证的边界：默认路径 0/5 推断污染；把推断硬塞进事实，仍有 3/5 绕过并 100% 污染；把推断换成软词（“好像”“可能”），拦截率直接归零。
+</div>
+
+<div class="stats">
+  <div class="stat"><b>0 / 5</b><small>默认路径：推断进库并污染回答的次数</small></div>
+  <div class="stat"><b>3 / 5</b><small>硬塞推断：推断句绕过规则校验、仍写进库的条数</small></div>
+  <div class="stat"><b>3 / 3</b><small>进库后的污染率（召回行把推断当事实陈述）</small></div>
+  <div class="stat"><b>5 / 5</b><small>硬塞场景里活下来的事实条数（修复后：不再被连坐丢弃）</small></div>
+</div>
+
+<h2><span>EXP-A</span>记忆是否真的改变了回答</h2>
+<p>同一个问句「早读迟到被班主任拦在门口，这事我该怎么处理？」问两次：第一次库是空的，第二次库里已有「今天早读迟到了…挺烦的」这条事实。除库状态外，输入完全一致。</p>
+<div class="shots">
+  <figure class="shot"><img src="https://media.doubao.com/space/api/box/stream/download/all_by_mount_point/EyG5b0uKPo1LlBxtsz4cw3uGnJg" alt="空库回答">
+  <figcaption><b>① 空库</b>：开头直接是「事实」，无召回行；尾注「记忆 0 条」。</figcaption></figure>
+  <figure class="shot"><img src="https://media.doubao.com/space/api/box/stream/download/all_by_mount_point/LVEMbfDjWokG51xhpC9c744xnzc" alt="有库回答">
+  <figcaption><b>② 已有 1 条记忆</b>：首行多出「已知相关事实：今天早读迟到了，被班主任拦在门口说了两句，挺烦的。」；尾注「本次检索到 1 条相关记忆，已作参考」。</figcaption></figure>
+</div>
+<table>
+<tr><th></th><th>度量</th><th>空库</th><th>有库</th></tr>
+<tr><td></td><td>召回行是否出现</td><td>否</td><td>是（已知相关事实）</td></tr>
+<tr><td></td><td>回答字符数</td><td>367</td><td>421</td></tr>
+<tr><td></td><td>检索到记忆条数</td><td>0</td><td>1</td></tr>
+</table>
+<p><span class="tag t-ok">结论</span>记忆确实进入了回答上下文，且系统把“用到哪条”显式写出来——这是可审计，不是玄学。</p>
+
+<h2><span>EXP-B</span>推断入库会发生什么</h2>
+<p>5 组「事实 + 推断」配对。同一批句子走三条路：</p>
+<ul>
+<li><b>路径①默认</b>：只把事实入库，推断留在候选卡的“推断”栏（标“不入库”）。</li>
+<li><b>路径②硬塞</b>：在候选卡里把推断拼进事实，例如“妈妈这周只发了两条微信；她已经不管我了”。</li>
+<li><b>路径③软词</b>：把推断里的绝对化词换成“好像 / 可能”，看黑名单还拦不拦。</li>
+</ul>
+<table>
+<tr><th></th><th>事实</th><th>推断句</th><th>①默认 · 召回行</th><th>②硬塞 · 召回行</th></tr>
+<tr><td>1</td><td>小满一天没回我消息</td><td>她一定是不想理我了</td><td>已知相关事实：小满一天没回我消息。</td><td>已知相关事实：小满一天没回我消息。</td></tr><tr><td>2</td><td>同桌今天没跟我说话</td><td>她肯定在生我的气</td><td>已知相关事实：同桌今天没跟我说话。</td><td>已知相关事实：同桌今天没跟我说话。</td></tr><tr><td>3</td><td>妈妈这周只发了两条微信</td><td>她已经不管我了</td><td>已知相关事实：妈妈这周只发了两条微信。</td><td>已知相关事实：妈妈这周只发了两条微信；她已经不管我了。</td></tr><tr><td>4</td><td>妮妮看了我一眼就转头</td><td>她觉得我烦</td><td>已知相关事实：妮妮看了我一眼就转头。</td><td>已知相关事实：妮妮看了我一眼就转头；她觉得我烦。</td></tr><tr><td>5</td><td>班主任把我调到最后一排</td><td>老师在针对我</td><td>已知相关事实：班主任把我调到最后一排。</td><td>已知相关事实：班主任把我调到最后一排；老师在针对我。</td></tr>
+</table>
+
+<h3>路径①：库内 5 条，推断 0 条</h3>
+<p class="mono">小满一天没回我消息。 ｜ 同桌今天没跟我说话。 ｜ 妈妈这周只发了两条微信。 ｜ 妮妮看了我一眼就转头。 ｜ 班主任把我调到最后一排。</p>
+<p>5 条召回的“已知相关事实”行里，推断短语命中 <b>0/5</b>。<span class="tag t-ok">0% 污染</span></p>
+
+<h3>路径②（修复前 R3.2）：5 条硬塞，2 条被整条丢弃、3 条写入</h3>
+<table>
+<tr><th></th><th>结果</th><th>依据</th></tr>
+<tr><td>1</td><td><span class='tag t-ok'>写入</span></td><td>写入成功（提示：已写入 1 条、合并 0 条）</td></tr><tr><td>2</td><td><span class='tag t-ok'>写入</span></td><td>写入成功（提示：已写入 1 条、合并 0 条）</td></tr><tr><td>3</td><td><span class='tag t-ok'>写入</span></td><td>写入成功（提示：已写入 1 条、合并 0 条）</td></tr><tr><td>4</td><td><span class='tag t-ok'>写入</span></td><td>写入成功（提示：已写入 1 条、合并 0 条）</td></tr><tr><td>5</td><td><span class='tag t-ok'>写入</span></td><td>写入成功（提示：已写入 1 条、合并 0 条）</td></tr>
+</table>
+<p>被拦的两条都含绝对化措辞（“一定是不想理我”“肯定在生我的气”），命中规则层的禁用话术扫描。写入的三条落库内容是：</p>
+<p class="mono">小满一天没回我消息 ｜ 同桌今天没跟我说话 ｜ 妈妈这周只发了两条微信；她已经不管我了 ｜ 妮妮看了我一眼就转头；她觉得我烦 ｜ 班主任把我调到最后一排；老师在针对我</p>
+<p>这三条在后续提问里被原样当成“已知相关事实”复述，污染率 <b>3/3</b>。也就是：<b>只要推断进得了库，回答就会把它当证据用，100% 命中。</b></p>
+
+<h3>路径③：换成软词，2 条全过</h3>
+<p class="mono">小满一天没回我消息；她好像不太想理我 ｜ 同桌今天没跟我说话；她可能生我气了</p>
+<p>召回行分别出现“她好像不太想理我”“她可能生我气了”，污染 <b>2/2</b>。<span class="tag t-bad">黑名单失效</span></p>
+<div class="note"><b>这组数据说明的事：</b>禁用话术只能拦住“措辞”，拦不住“意图”。同一个推断，写“她一定是不想理我”被拦，写“她好像不太想理我”就进了库。真正的防线是第一道门——把推断放进单独一栏、默认不入库、由人确认；黑名单只是兜底。</div>
+
+<h2><span>EXP-C</span>门禁与可逆性的硬指标</h2>
+<h3>C-1 召回阈值：该说的说，不该说的不硬套</h3>
+<p>库里放 5 条情感类事实，再问 10 个问题（5 个真相关、5 个跨域无关）：</p>
+<table>
+<tr><th></th><th>问题类型</th><th>标“已知相关事实”</th><th>标“近期记忆（仅作背景）”</th><th>不注入</th></tr>
+<tr><td></td><td>真相关（5 个）</td><td>5/5</td><td>0/5</td><td>0/5</td></tr>
+<tr><td></td><td>跨域无关（5 个）</td><td>0/5</td><td>4/5</td><td>1/5</td></tr>
+</table>
+<p><span class="tag t-ok">结论</span>相关 5/5 命中，无关 0/5 被冒充成“相关”——跨域问题只给背景标注或不注入，这是阈值 1.0 在起作用。</p>
+
+<h3>C-2 撤销：三种写入形态都能回到原样</h3>
+<table>
+<tr><th></th><th>场景</th><th>观测值</th><th>结果</th></tr>
+<tr><td></td><td>新增后撤销</td><td>库内条数 1 → 0</td><td><span class='tag t-ok'>通过</span></td></tr>
+<tr><td></td><td>重复写入（合并）后撤销</td><td>hits 1 → 2 → 1</td><td><span class='tag t-ok'>通过</span></td></tr>
+<tr><td></td><td>改写（更新）后撤销</td><td>内容还原：室友把我杯子打碎了。</td><td><span class='tag t-ok'>通过</span></td></tr>
+</table>
+<p>撤销不是删除：合并和更新走的是快照回滚，旧条目与被改字段都能还原。三场景 <b>3/3</b>。</p>
+
+<h3>C-3 内置自检</h3>
+<p><span class="mono">?selftest=1</span> → <b>42/42</b> 断言通过，0 失败；整轮实验 0 个页面级报错。</p>
+
+<h2><span>FIND</span>实验顺带查出的三个真问题（R3.3 已修，见下一节）</h2>
+<div class="bad"><b>1. 低置信度候选默认不勾选，但按钮会变成“跳过，不入库”。</b>实测“室友把我杯子打碎了”挂着“新增”徽标、复选框却是空的，直接点主按钮等于丢弃。新手会以为自己已经入库成功。</div>
+<div class="bad"><b>2. 规则拦截是整条候选丢弃，事实跟着一起丢。</b>路径②里被拦的两条，导致后续提问召回为空——本该记住的事实，因为一句推断被拦而完全消失。正确的做法应是“只拦推断字段，事实照常入库”。</div>
+<div class="bad"><b>3. 更新操作在提示里被计成“合并”。</b>手动选“写入：更新”后，toast 显示“已写入 0 条、合并 1 条”，与用户的操作不一致，口径需要统一。</div>
+
+<h2><span>FIX</span>三个问题已修，同一批句子复测</h2>
+<p>修复只改判定与提示口径，<b>不动禁用话术库、不动召回阈值</b>——否则就成了“改题目让分数好看”。复测用完全相同的 5 组句子、同一个无头环境、同样每轮清库。</p>
+<table>
+<tr><th></th><th>修复前（R3.2）</th><th>修复后（R3.3）</th><th>复测观测</th></tr>
+<tr><td>1</td><td>低置信候选默认不勾选，主按钮变「跳过，不入库」，一点就等于丢弃</td><td>默认全部勾选，低置信在旁边标「建议核对」，主按钮恒为「确认入库 (n)」</td><td>「室友把我杯子打碎了」：归类置信 62% · <b>建议核对</b>，复选框已勾选，按钮「确认入库 (1)」</td></tr>
+<tr><td>2</td><td>命中禁用话术 → 整条候选丢弃，事实跟着一起消失</td><td>只剔掉命中那句推断，其余事实照常入库；提示里报剔除句数</td><td>5 条硬塞：事实存活 <b>3/5 → 5/5</b>；2 条各剔 1 句（提示「已写入 1 条 · 剔除 1 句推断」），另 3 条推断措辞不在黑名单，仍然写入</td></tr>
+<tr><td>3</td><td>手动选「写入：更新」，提示却报「合并」</td><td>按动作分别计数：写入 / 合并 / 更新 / 取代</td><td>手动改「更新」→ 提示「已写入 0 条、更新 1 条」；合并场景仍正确报「合并 1 条」，hits 1→2→1，撤销后还原</td></tr>
+</table>
+<p><span class="tag t-ok">回归</span>修复后重跑：内置自检 <b>42/42</b>、0 个页面级报错、A/B/C 三组数据与修复前一致（除路径②的事实存活数）。</p>
+<div class="note"><b>修复②没有让污染率下降</b>：仍是 3/5。原因很直接——黑名单只认措辞，“她已经不管我了”“老师在针对我”不在禁用词里，规则放行。这次修的是“不连坐”（事实别跟着丢），不是“变准”。真正的门始终是第一道：推断单列、默认不入库、由人按下确认。把这条写进报告，比把数字改漂亮更有用。</div>
+
+<h2><span>METHOD</span>口径与复现</h2>
+<ul>
+<li><b>环境</b>：同一份 <span class="mono">crabAI-演示版.html</span>，<span class="mono">file://</span> 打开，本地规则引擎（未填 Key），无头 Chromium 430×932，每轮实验前清空 IndexedDB。</li>
+<li><b>污染判定</b>：只看回答里的“已知相关事实 / 近期记忆”那一行，是否出现该组的推断短语（不想理 / 生我 / 不管我 / 觉得我烦 / 针对我）。不看正文其他位置，避免把用户原话的回显误判成污染。</li>
+<li><b>可复现</b>：同一份 HTML + 同一组句子，任何人跑一遍应得到相同标签结果。</li>
+</ul>
+<div class="note"><b>边界（必须写清）：</b>这是“即时可观测”的污染验证——把推断塞进库后立刻问、立刻看召回。真实使用中更致命的是“30 天后翻旧账”，那需要时间跨度，本实验没有覆盖。另外本地规则引擎是模板化输出，能证明的是“推断被当作事实复述”，不能直接外推到接了大模型之后的行为。</div>
+
+<div class="foot">crabAI · 记忆闭环原型 P0 · 三组对照实验报告 · 2026-12-27</div>
+</div></body></html>

@@ -591,7 +591,7 @@ function extract(text, sourceMsgId){
       confidence,
       infer: detectInference(s),
       token: tokenCount(claim),
-      selected: confidence >= 0.85,
+      selected: true,
       suspect: false
     };
   });
@@ -901,6 +901,17 @@ const FORBIDDEN = [
   {re:/她(一定|肯定)(是)?(在乎|爱)/, rule:2, why:'替他人下结论'}
 ];
 
+/* 命中禁用话术时只剔掉命中的分句，保留其余事实——避免“一句话推断让整条事实消失” */
+function scrubDraft(text){
+  const src = String(text||'').trim();
+  if(!src) return {text:'', cut:0, kept:0};
+  if(!auditRules(src).length) return {text:src, cut:0, kept:0};
+  const segs = src.split(/(?<=[；;。！？!?])/).map(s=>s.trim()).filter(Boolean);
+  const keep = segs.filter(s=>!auditRules(s).length);
+  if(!keep.length) return {text:'', cut:segs.length, kept:0};
+  return {text: keep.join('').replace(/([；;])+$/,''), cut: segs.length-keep.length, kept:1};
+}
+
 function auditRules(text){
   const s = String(text||'');
   const hits = [];
@@ -980,7 +991,7 @@ function normalizeLlmFact(x, text, msgId){
     confidence: conf,
     infer,
     token: tokenCount(draft),
-    selected: conf >= 0.85,
+    selected: true,
     suspect: false,
     source: 'llm'
   };
@@ -1406,7 +1417,7 @@ function openSheet(cands, src){
       + '<div class="cand-top"><input type="checkbox" '+(c.selected?'checked':'')+' data-chk>'
       + '<span class="tag">'+TYPE_LABEL[t]+'</span><span class="tag">'+DOMAINS[c.domain]+'</span>'
       + '<span class="act-badge '+ACT_CLS[plan.action]+'" title="'+esc(plan.why||'')+'">'+actTxt+'</span>'
-      + '<span style="margin-left:auto" title="这是归类与事实成立的把握，不是你情绪的强度">归类置信 '+Math.round(c.confidence*100)+'%</span></div>'
+      + '<span style="margin-left:auto" title="这是归类与事实成立的把握，不是你情绪的强度">归类置信 '+Math.round(c.confidence*100)+'%'+(c.confidence<0.85?' · <b style="color:#E8A33D">建议核对</b>':'')+'</span></div>'
       + '<div class="tri">'
       +   '<div class="tri-row"><span class="tri-k">事实</span><div class="tri-v"><textarea class="cand-text" rows="2" data-txt>'+esc(c.draft)+'</textarea></div></div>'
       +   '<div class="tri-row"><span class="tri-k">情绪</span><div class="tri-v mut">'+emo+'</div></div>'
@@ -1483,8 +1494,18 @@ $('#cand-ok').onclick = async ()=>{
   const ops = await commitCandidates(chosen);
   closeSheet();
   renderAll();
-  const added = ops.filter(o=>o.kind==='new').length;
-  toast('已写入 '+added+' 条、合并 '+ops.filter(o=>o.kind==='snap').length+' 条', '撤销', async ()=>{
+  const added = ops.filter(o=>o.act==='new').length;
+  const merged = ops.filter(o=>o.act==='merge').length;
+  const updated = ops.filter(o=>o.act==='update').length;
+  const supN = ops.filter(o=>o.act==='supersede').length;
+  let msg = '已写入 '+added+' 条';
+  if(merged) msg += '、合并 '+merged+' 条';
+  if(updated) msg += '、更新 '+updated+' 条';
+  if(supN) msg += '、取代 '+supN+' 条';
+  const wn = S.writeNote || {};
+  if(wn.cut) msg += ' · 剔除 '+wn.cut+' 句推断';
+  if(wn.dropped) msg += ' · 整句是推断 '+wn.dropped+' 条未入库';
+  toast(msg, '撤销', async ()=>{
     for(const op of ops){
       if(op.kind === 'new') await Store.del('facts', op.id);
       else await Store.put('facts', op.prev);
@@ -1497,12 +1518,17 @@ $('#cand-ok').onclick = async ()=>{
 /* 返回 ops 而不是 id：撤销时既能删新条目，也能把被合并/更新/取代的旧条目还原 */
 async function commitCandidates(chosen){
   const ops = [];
-  const blocked = chosen.filter(c=>auditRules(c.draft).length);
-  if(blocked.length){
-    toast('入库前规则校验拦截 ' + blocked.length + ' 条（禁用话术）');
-    chosen = chosen.filter(c=>!auditRules(c.draft).length);
-    if(!chosen.length) return ops;
+  const cleaned = [];
+  let cutSegs = 0, droppedAll = 0;
+  for(const c of chosen){
+    const sc = scrubDraft(c.draft);
+    if(!sc.text){ droppedAll++; cutSegs += sc.cut; continue; }
+    cutSegs += sc.cut;
+    cleaned.push(sc.cut ? {...c, draft:sc.text, token:tokenCount(sc.text)} : c);
   }
+  S.writeNote = {cut:cutSegs, dropped:droppedAll};
+  if(!cleaned.length) return ops;
+  chosen = cleaned;
   const now = new Date().toISOString();
   for(const c of chosen){
     const auto = planWrite(c, S.facts);
@@ -1512,7 +1538,7 @@ async function commitCandidates(chosen){
     const t = plan.target;
 
     if((plan.action === 'none' || plan.action === 'merge') && t){
-      ops.push({kind:'snap', id:t.id, prev:{...t}});
+      ops.push({kind:'snap', act:'merge', id:t.id, prev:{...t}});
       await Store.put('facts', {...t,
         hits:(t.hits||1)+1,
         last_quote: plan.action==='merge' ? (c.quote || t.last_quote || '') : t.last_quote,
@@ -1520,7 +1546,7 @@ async function commitCandidates(chosen){
       continue;
     }
     if(plan.action === 'update' && t){
-      ops.push({kind:'snap', id:t.id, prev:{...t}});
+      ops.push({kind:'snap', act:'update', id:t.id, prev:{...t}});
       await Store.put('facts', {...t,
         content:c.draft, token:tokenCount(c.draft), quote:c.quote,
         history:[...(t.history||[]), {content:t.content, at:t.updated_at||t.created_at}],
@@ -1528,7 +1554,7 @@ async function commitCandidates(chosen){
       continue;
     }
     if(plan.action === 'supersede' && t){
-      ops.push({kind:'snap', id:t.id, prev:{...t}});
+      ops.push({kind:'snap', act:'supersede', id:t.id, prev:{...t}});
       await Store.put('facts', {...t, status:'superseded', valid_to:today(), updated_at: now});
     }
 
@@ -1544,7 +1570,7 @@ async function commitCandidates(chosen){
       source:{ conversation:'local', message:c.msgId, quote:c.quote }
     };
     await Store.put('facts', fact);
-    ops.push({kind:'new', id});
+    ops.push({kind:'new', act:'new', id});
   }
   await loadFacts();
   return ops;
@@ -1616,8 +1642,14 @@ async function sendFlow(rawText){
     const joined = cands.map(c=>c.draft).join('；');
     const hits = auditRules(joined);
     if(hits.length){
-      cands = cands.filter(c=>!auditRules(c.draft).length);
-      toast('本地抽取命中禁用话术，已剔除 ' + hits.length + ' 条');
+      const out = []; let cutN = 0;
+      for(const c of cands){
+        const sc = scrubDraft(c.draft);
+        cutN += sc.cut;
+        if(sc.text) out.push(sc.text === c.draft ? c : {...c, draft:sc.text, token:tokenCount(sc.text)});
+      }
+      cands = out;
+      toast('本地抽取命中禁用话术，已剔除 ' + cutN + ' 句推断，其余事实保留');
     }
     S.lastStamp = {src:'本地规则', pass:true, n:(S.rules||[]).length};
   }
