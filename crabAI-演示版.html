@@ -142,7 +142,8 @@ svg{display:block;width:100%;height:auto}
 .tag.t3{background:rgba(228,105,94,.14);color:var(--red)}
 .cand-text{width:100%;background:transparent;border:0;border-bottom:1px dashed var(--line);color:var(--ink);font-size:13.5px;padding:7px 0;outline:none;font-family:inherit;line-height:1.55;resize:none;min-height:40px;overflow:hidden}
 .cand-quote{font-size:10.5px;color:var(--muted);margin-top:5px;line-height:1.5}
-.cand-row{display:flex;gap:6px;margin-top:7px;flex-wrap:wrap}
+.cand-row{display:flex;gap:6px;margin-top:7px;flex-wrap:wrap;align-items:center}
+.cand-lb{font-size:10.5px;color:var(--muted)}
 .chip{font-size:10.5px;padding:3px 8px;border-radius:20px;border:1px solid var(--line);color:var(--muted);background:transparent}
 select.chip{color:var(--ink);appearance:none}
 .chip.on{border-color:var(--cyan);color:var(--cyan)}
@@ -418,11 +419,13 @@ const Store = {
 
 /* ============ 2. 词表与规则引擎 ============ */
 const LEX = {
-  person:['小满','朋友','同学','同桌','老师','班主任','家人','同事'],
+  person:['小满','朋友','同学','同桌','老师','班主任','家人','家里人','同事','妈妈','妈妈','爸爸','父母','哥哥','姐姐','妹妹','弟弟','爷爷','奶奶','外婆','外公','我妈','我爸'],
   emotion:['生气','不悦','难过','焦虑','害怕','烦','开心','喜欢','讨厌','失望','委屈','愤怒','担心','压力','不安','难受','崩溃','高兴'],
   study:['作业','考试','月考','成绩','分数','数学','英语','语文','物理','化学','生物','政治','上课','老师','题','复习','排名','课'],
   career:['产品','项目','代码','开发','创业','工作','公司','AI','模型','需求','设计','上线','客户','商业'],
   life:['吃饭','回家','睡觉','手机','电脑','钱','买','穿','头发','游戏','跑步','篮球'],
+  relAct:['吵架','冷战','和好','道歉','哄','表白','告白','分手','复合','回消息','不回我','没回我','不回消息','吃醋','在乎','暧昧','删好友','拉黑','闹别扭','发火','误会','闺蜜','男友','女友','对象','恋爱','约会','怀疑我','猜我','不理我','生气','委屈'],
+  school:['早读','迟到','晚自习','纪律','点名','值日','座位','宿舍','校门','广播','班会','班主任','处分','告状','家长会','拖堂','补课','请假','升旗'],
   ruleCue:['应该','必须','不要','禁止','永远','总是','记住','要求','不准','只能'],
   prefCue:['喜欢','讨厌','想要','更愿意','偏好','受不了'],
   eventCue:['因为','所以','导致','发生','被','让','今天','昨天','后来','当时','突然'],
@@ -440,9 +443,12 @@ function splitSentences(text){
 function hitWords(s, list){ return list.filter(w=>s.includes(w)); }
 function detectDomain(s){
   if(hitWords(s, LEX.ruleCue).length) return 'rule';
+  // 情感关系域：必须“出现具体人物 + 出现关系行为词”才成立，光提到某个人不算
+  const hasPerson = hitWords(s, LEX.person).length > 0;
+  const relHit = hitWords(s, LEX.relAct).length > 0;
+  if(hasPerson && relHit) return 'emotion';
   if(hitWords(s, LEX.study).length) return 'study';
   if(hitWords(s, LEX.career).length) return 'career';
-  if(hitWords(s, LEX.person).length) return 'emotion';
   return 'life';
 }
 function detectType(s){
@@ -1056,7 +1062,7 @@ function auditTone(text){
   return auditRules(text).filter(h => h.rule !== 2);
 }
 
-function recallRelated(text, limit){
+function recallScored(text, limit){
   const kws = (text.match(/[\u4e00-\u9fa5]{2,}/g) || []);
   const scored = S.facts.filter(f=>f.status !== 'archived').map(f=>{
     let s = similarity(text, f.content || '') * 2;
@@ -1071,8 +1077,9 @@ function recallRelated(text, limit){
     if(budget - (f.token||0) < 0) break;
     budget -= (f.token||0); out.push(f);
   }
-  return out;
+  return {list: out, best: scored.length ? scored[0].s : 0};
 }
+function recallRelated(text, limit){ return recallScored(text, limit).list; }
 
 function recentByDomain(text, limit){
   const doms = extract(text, 'local').map(c=>c.domain).filter(Boolean);
@@ -1150,7 +1157,8 @@ function localReply(text, mem){
   const cands = extract(text, 'local');
   const hasPerson = cands.some(c=>c.person);
   const dom = (cands.find(c=>c.domain) || {}).domain || 'life';
-  const key = hasPerson ? 'emotion' : (dom === 'emotion' ? 'life' : dom);
+  // 回应模板跟“域”走：提到某个人不等于关系话题；只有情感域缺人物时才降级
+  const key = (dom === 'emotion' && !hasPerson) ? 'life' : dom;
   const sc = LOCAL_SCRIPT[key] || LOCAL_SCRIPT.life;
   const lines = [];
   if(mem.length) lines.push((S.memKind === 'recent' ? '近期记忆（未判定相关，仅作背景）：' : '已知相关事实：') + mem.map(f=>f.content.replace(/。$/,'')).join('；') + '。');
@@ -1163,7 +1171,7 @@ function localReply(text, mem){
   lines.push('判断依据：' + sc.basis);
   lines.push('选项与代价：' + sc.opt);
   lines.push('建议：' + sc.next);
-  if(mem.length) lines.push('（本次检索到 ' + mem.length + ' 条相关记忆，已作参考）');
+  if(mem.length) lines.push('（本次检索到 ' + mem.length + (S.memKind === 'recent' ? ' 条近期记忆，未判定与本句相关，仅作背景）' : ' 条相关记忆，已作参考）'));
   lines.push('（本条由本地规则引擎生成，未接入语义分析）');
   return lines.join('\n');
 }
@@ -1251,10 +1259,13 @@ async function respond(userText, live){
   lv.hold = false;
   lv.phase = '思考';
 
-  let mem = recallRelated(userText, 6);
-  S.memKind = mem.length ? 'related' : 'recent';
+  const rr = recallScored(userText, 6);
+  let mem = rr.list;
+  // 相似度不足 1.0 的召回只当背景，不标“相关”
+  S.memKind = (mem.length && rr.best >= 1.0) ? 'related' : 'recent';
   if(!mem.length) mem = recentByDomain(userText, 3);
-  if(!mem.length) mem = recentAny(3);
+  // 收尾不再兜底塞“任意最近记忆”：跨域无关记忆只会干扰判断
+  if(!mem.length && !S.facts.length) mem = [];
 
   const hasKey = !!(S.cfg && S.cfg.key);
   setLive(lv, (hasKey ? '已读取记忆 ' + mem.length + ' 条，正在请求 DeepSeek…' : '已读取记忆 ' + mem.length + ' 条，本地引擎生成中…'));
@@ -1377,16 +1388,16 @@ function openSheet(cands, src){
       + '<div class="cand-top"><input type="checkbox" '+(c.selected?'checked':'')+' data-chk>'
       + '<span class="tag">'+TYPE_LABEL[t]+'</span><span class="tag">'+DOMAINS[c.domain]+'</span>'
       + '<span class="act-badge '+ACT_CLS[plan.action]+'" title="'+esc(plan.why||'')+'">'+actTxt+'</span>'
-      + '<span style="margin-left:auto">置信 '+Math.round(c.confidence*100)+'%</span></div>'
+      + '<span style="margin-left:auto" title="这是归类与事实成立的把握，不是你情绪的强度">归类置信 '+Math.round(c.confidence*100)+'%</span></div>'
       + '<div class="tri">'
       +   '<div class="tri-row"><span class="tri-k">事实</span><div class="tri-v"><textarea class="cand-text" rows="2" data-txt>'+esc(c.draft)+'</textarea></div></div>'
       +   '<div class="tri-row"><span class="tri-k">情绪</span><div class="tri-v mut">'+emo+'</div></div>'
       +   '<div class="tri-row"><span class="tri-k">推断</span><div class="tri-v">'+inf+'</div></div>'
       + '</div>'
       + '<div class="cand-quote">原句：'+esc(c.quote)+'</div>'
-      + '<div class="cand-row"><select class="chip" data-dom>'
+      + '<div class="cand-row"><span class="cand-lb">归类</span><select class="chip" data-dom>'
       + Object.keys(DOMAINS).map(k=>'<option value="'+k+'" '+(c.domain===k?'selected':'')+'>'+DOMAINS[k]+'</option>').join('')
-      + '</select><select class="chip" data-act>'
+      + '</select><span class="cand-lb">写入</span><select class="chip" data-act>'
       + ['auto','add','merge','update','supersede','none'].map(k=>'<option value="'+k+'" '+((c.actOverride||'auto')===k?'selected':'')+'>'+(k==='auto'?'自动：'+ACT_LABEL[plan.action]:ACT_LABEL[k])+'</option>').join('')
       + '</select><span class="chip" data-tok>'+ (c.token) +' token</span></div></div>';
   }).join('');
@@ -1597,7 +1608,11 @@ async function sendFlow(rawText){
   openSheet(cands, src);
   return {cands:cands.length};
 }
-$('#send').onclick = ()=> sendFlow($('#input').value);$('#input').addEventListener('input', e=>{
+$('#send').onclick = ()=> sendFlow($('#input').value);
+$('#input').addEventListener('keydown', e=>{
+  if(e.key === 'Enter' && !e.shiftKey && !e.isComposing){ e.preventDefault(); sendFlow($('#input').value); }
+});
+$('#input').addEventListener('input', e=>{
   e.target.style.height='auto';
   e.target.style.height = Math.min(e.target.scrollHeight,120) + 'px';
 });
