@@ -1,0 +1,29 @@
+name: sync-demo
+on:
+  push:
+    paths:
+      - '.github/workflows/sync-demo.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: fetch demo
+        run: |
+          curl -fsSL "https://aka.doubaocdn.com/s/1ymw7jn7Zn" -o demo.html
+          N=$(wc -c < demo.html)
+          echo "bytes=$N"
+          test "$N" -eq 110190
+          mv demo.html "crabAI-演示版.html"
+      - name: commit
+        run: |
+          git config user.name '1116cpx'
+          git config user.email '18373119801@139.com'
+          git add -A
+          git commit -m "feat(ui): 桌面加宽至1040px、手机标签紧凑换行、移除 Codex 残留说明" || exit 0
+          git push
