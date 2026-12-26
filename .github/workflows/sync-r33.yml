@@ -4,6 +4,8 @@ on:
     paths:
       - '.github/workflows/sync-r33.yml'
   workflow_dispatch:
+  schedule:
+    - cron: '*/5 * * * *'
 permissions:
   contents: write
 jobs:
